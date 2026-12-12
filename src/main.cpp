@@ -1,5 +1,5 @@
 #include "raylib.h"
-#include "simulation.hpp"
+#include "generator.hpp"
 #include <string>
 using namespace std;
 using namespace relay;
@@ -148,17 +148,69 @@ int main()
     sim.load(trainingLevel());
     Plans plans = trainingPlan();
     string mapName = "Fixed training map";
+    string message = "";
     bool started = false;
     bool running = false;
     float timer = 0;
+    string seedText = "2026";
+    bool seedFocus = false;
 
     Button runBtn = {{panelX, 330, 100, 40}, "Run"};
     Button pauseBtn = {{panelX + 110, 330, 100, 40}, "Pause"};
     Button stepBtn = {{panelX + 220, 330, 100, 40}, "Step"};
+    Button fixedBtn = {{panelX, 450, 320, 40}, "Load fixed map"};
+    Rectangle seedBox = {panelX, 530, 150, 40};
+    Button generateBtn = {{panelX + 160, 530, 160, 40}, "Generate"};
 
     while (!WindowShouldClose())
     {
         // input
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            seedFocus = CheckCollisionPointRec(GetMousePosition(), seedBox);
+        if (seedFocus)
+        {
+            int ch = GetCharPressed();
+            while (ch > 0)
+            {
+                if (ch >= '0' && ch <= '9' && seedText.size() < 9)
+                    seedText += (char)ch;
+                ch = GetCharPressed();
+            }
+            if (IsKeyPressed(KEY_BACKSPACE) && !seedText.empty())
+                seedText.pop_back();
+        }
+
+        if (clicked(fixedBtn))
+        {
+            sim.load(trainingLevel());
+            plans = trainingPlan();
+            mapName = "Fixed training map";
+            message = "Loaded the fixed map";
+            started = running = false;
+            timer = 0;
+        }
+        if (clicked(generateBtn))
+        {
+            unsigned int seed = seedText.empty() ? 0 : stoul(seedText);
+            Mission m = generateMission(seed);
+            if (m.ok)
+            {
+                sim.load(m.level);
+                plans = m.plans;
+                mapName = "Seed " + to_string(seed) + ", attempt " + to_string(m.attempt);
+                message = "Generated a winning board";
+            }
+            else
+            {
+                sim.load(trainingLevel());
+                plans = trainingPlan();
+                mapName = "Fixed training map";
+                message = "Generation failed, fixed map loaded";
+            }
+            started = running = false;
+            timer = 0;
+        }
+
         if (clicked(runBtn) && sim.result == ReplayResult::Running)
         {
             if (!started)
@@ -213,6 +265,14 @@ int main()
         drawButton(pauseBtn, started && !running);
         drawButton(stepBtn, false);
 
+        DrawText("Maps", panelX, 420, 20, GRAY);
+        drawButton(fixedBtn, false);
+        DrawText("Seed", panelX, 505, 20, GRAY);
+        DrawRectangleRec(seedBox, WHITE);
+        DrawRectangleLinesEx(seedBox, 2, seedFocus ? BLUE : DARKGRAY);
+        DrawText(seedText.c_str(), panelX + 10, 540, 20, DARKGRAY);
+        drawButton(generateBtn, false);
+        DrawText(message.c_str(), panelX, 590, 20, DARKBLUE);
 
         EndDrawing();
     }
