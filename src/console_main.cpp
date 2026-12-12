@@ -1,4 +1,5 @@
 #include "board.hpp"
+#include "maze.hpp"
 #include <iostream>
 #include <string>
 #include <vector>
@@ -54,12 +55,44 @@ bool testRouting()
     return ok;
 }
 
+// Task 5
+bool testMaze(unsigned int seed)
+{
+    cout << "Task 5 - DFS maze, seed " << seed << endl;
+    mt19937 rng(seed);
+    Maze m = carveMaze(rng);
+    for (string row : m.terrain)
+        cout << "  " << row << endl;
+    cout << "  rooms " << m.rooms << ", passages " << m.passages << ", floor " << m.floorTiles << endl;
+
+    bool ok = check("9 rooms, 8 passages, 17 reachable floor tiles", mazeOk(m));
+
+    mt19937 again(seed);
+    ok &= check("same seed gives the same maze", carveMaze(again).terrain == m.terrain);
+
+    Maze second = carveMaze(rng);  // reuse the same generator for a second attempt
+    ok &= check("second maze from the same generator is also valid", mazeOk(second));
+    return ok;
+}
+
 int main(int argc, char** argv)
 {
     string mode = argc > 1 ? argv[1] : "bfs";
     if (mode == "bfs")
         return testRouting() ? 0 : 1;
+    if (mode == "maze")
+    {
+        unsigned int seed;
+        if (argc > 2)
+            seed = stoul(argv[2]);
+        else
+        {
+            cout << "Enter seed: ";
+            cin >> seed;
+        }
+        return testMaze(seed) ? 0 : 1;
+    }
 
-    cout << "Usage: relay_console bfs" << endl;
+    cout << "Usage: relay_console bfs | maze [seed]" << endl;
     return 1;
 }

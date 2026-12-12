@@ -7,6 +7,7 @@ set(RELAY_RAYLIB_SOURCE_DIR "" CACHE PATH "Optional path to an unpacked raylib s
 add_library(relay_support STATIC
     src/relay_support.cpp
     src/board.cpp
+    src/maze.cpp
 )
 target_include_directories(relay_support PUBLIC include)
 target_compile_features(relay_support PUBLIC cxx_std_17)
