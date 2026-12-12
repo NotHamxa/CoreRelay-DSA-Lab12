@@ -10,6 +10,7 @@ add_library(relay_support STATIC
     src/maze.cpp
     src/plan.cpp
     src/simulation.cpp
+    src/generator.cpp
 )
 target_include_directories(relay_support PUBLIC include)
 target_compile_features(relay_support PUBLIC cxx_std_17)

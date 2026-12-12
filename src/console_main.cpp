@@ -1,4 +1,5 @@
 #include "board.hpp"
+#include "generator.hpp"
 #include "maze.hpp"
 #include "simulation.hpp"
 #include <iostream>
@@ -293,6 +294,67 @@ bool testFixedMission()
     return ok;
 }
 
+// E S R robots, P plate, G gate, W switch, C core, X exit, K cart parking
+void printLevel(const Level& level)
+{
+    vector<string> rows = level.terrain;
+    rows[level.plate.row][level.plate.col] = 'P';
+    rows[level.gate.row][level.gate.col] = 'G';
+    rows[level.switchTile.row][level.switchTile.col] = 'W';
+    rows[level.core.row][level.core.col] = 'C';
+    rows[level.exit.row][level.exit.col] = 'X';
+    rows[level.cartParking.row][level.cartParking.col] = 'K';
+    rows[level.engineer.row][level.engineer.col] = 'E';
+    rows[level.scout.row][level.scout.col] = 'S';
+    rows[level.runner.row][level.runner.col] = 'R';
+    for (string row : rows)
+        cout << "  " << row << endl;
+}
+
+bool sameMission(const Mission& a, const Mission& b)
+{
+    return a.ok == b.ok && a.attempt == b.attempt && a.level.terrain == b.level.terrain &&
+           a.level.engineer == b.level.engineer && a.level.scout == b.level.scout &&
+           a.level.runner == b.level.runner && a.level.plate == b.level.plate &&
+           a.level.gate == b.level.gate && a.level.switchTile == b.level.switchTile &&
+           a.level.core == b.level.core && a.level.exit == b.level.exit &&
+           a.level.cartParking == b.level.cartParking && a.plans.engineer == b.plans.engineer &&
+           a.plans.scout == b.plans.scout && a.plans.runner == b.plans.runner;
+}
+
+// Task 6
+bool testGenerate(unsigned int seed, bool forceReject)
+{
+    cout << "Task 6 - generate mission, seed " << seed << (forceReject ? " (forced rejection)" : "") << endl;
+    Mission m = generateMission(seed, forceReject);
+    for (string line : m.log)
+        cout << "  " << line << endl;
+
+    if (!m.ok)
+    {
+        cout << "Generation failed after " << m.attempt << " attempts, loading the fixed map instead" << endl;
+        Simulation sim;
+        sim.load(trainingLevel());
+        runTrace(sim, trainingPlan());
+        cout << "Fixed map still runs: " << resultText(sim.result) << " on tick " << sim.tick << endl;
+        return forceReject && sim.result == ReplayResult::Delivered;
+    }
+
+    cout << "Seed " << m.seed << " accepted on attempt " << m.attempt << endl;
+    printLevel(m.level);
+    for (int r = 0; r < 3; r++)
+        cout << "  " << robotName((Robot)r) << ": " << planText(commandsOf(m.plans, (Robot)r)) << endl;
+
+    Simulation sim;
+    sim.load(m.level);
+    cout << runTrace(sim, m.plans);
+
+    bool ok = check("winning replay delivers by tick 12", sim.result == ReplayResult::Delivered && sim.tick <= tickLimit);
+    ok &= check("core unreachable with the gate closed", !contains(reachableCells(m.level, m.level.runner, true), m.level.core));
+    ok &= check("same seed gives the same mission", sameMission(m, generateMission(seed)));
+    return ok;
+}
+
 int main(int argc, char** argv)
 {
     string mode = argc > 1 ? argv[1] : "bfs";
@@ -304,6 +366,19 @@ int main(int argc, char** argv)
         return testTick() ? 0 : 1;
     if (mode == "task4")
         return testFixedMission() ? 0 : 1;
+    if (mode == "generate")
+    {
+        unsigned int seed;
+        if (argc > 2)
+            seed = stoul(argv[2]);
+        else
+        {
+            cout << "Enter seed: ";
+            cin >> seed;
+        }
+        bool reject = argc > 3 && string(argv[3]) == "--reject";
+        return testGenerate(seed, reject) ? 0 : 1;
+    }
     if (mode == "maze")
     {
         unsigned int seed;
@@ -317,6 +392,6 @@ int main(int argc, char** argv)
         return testMaze(seed) ? 0 : 1;
     }
 
-    cout << "Usage: relay_console bfs | plan | trace | task4 | maze [seed]" << endl;
+    cout << "Usage: relay_console bfs | plan | trace | task4 | maze [seed] | generate [seed] [--reject]" << endl;
     return 1;
 }
