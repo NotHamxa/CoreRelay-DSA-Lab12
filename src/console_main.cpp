@@ -2,6 +2,7 @@
 #include "maze.hpp"
 #include "simulation.hpp"
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 using namespace std;
@@ -153,6 +154,46 @@ bool testQueues()
     return ok;
 }
 
+// runs until delivered or failed and returns the printed trace
+string runTrace(Simulation& sim, const Plans& plans)
+{
+    sim.start(plans);
+    while (sim.stepTick() == ReplayResult::Running)
+        ;
+    ostringstream out;
+    for (const TickLog& log : sim.history)
+        sim.printTick(out, log);
+    out << "Result: " << resultText(sim.result) << " on tick " << sim.tick << endl;
+    return out.str();
+}
+
+// Task 3
+bool testTick()
+{
+    Simulation sim;
+    sim.load(trainingLevel());
+    Plans plans = trainingPlan();
+    bool ok = true;
+    cout << "Task 3 - simulation ticks on the training plan" << endl;
+
+    string first = runTrace(sim, plans);
+    cout << first;
+    ok &= check("training plan delivers on tick 4", sim.result == ReplayResult::Delivered && sim.tick == 4);
+
+    sim.reset();
+    ok &= check("reset restores tick 0 and the start positions",
+                sim.tick == 0 && sim.history.empty() && sim.pos[Runner] == sim.level.runner && !sim.hasCore);
+    ok &= check("reset keeps the editable plans", plans.runner.size() == 4);
+
+    string second = runTrace(sim, plans);
+    ok &= check("second run after reset gives the same trace", first == second);
+
+    Plans nothing;
+    runTrace(sim, nothing);
+    ok &= check("empty plans fail after tick 12", sim.result == ReplayResult::Failed && sim.tick == tickLimit);
+    return ok;
+}
+
 int main(int argc, char** argv)
 {
     string mode = argc > 1 ? argv[1] : "bfs";
@@ -160,6 +201,8 @@ int main(int argc, char** argv)
         return testRouting() ? 0 : 1;
     if (mode == "plan")
         return testPlanner() && testQueues() ? 0 : 1;
+    if (mode == "trace")
+        return testTick() ? 0 : 1;
     if (mode == "maze")
     {
         unsigned int seed;
@@ -173,6 +216,6 @@ int main(int argc, char** argv)
         return testMaze(seed) ? 0 : 1;
     }
 
-    cout << "Usage: relay_console bfs | plan | maze [seed]" << endl;
+    cout << "Usage: relay_console bfs | plan | trace | maze [seed]" << endl;
     return 1;
 }

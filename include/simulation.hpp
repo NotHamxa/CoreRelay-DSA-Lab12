@@ -1,7 +1,9 @@
 #pragma once
 #include "plan.hpp"
+#include <iostream>
 #include <queue>
 #include <string>
+#include <vector>
 
 namespace relay {
 
@@ -16,6 +18,18 @@ struct RobotStep
     std::string event;         // gate, switch, core or delivery
 };
 
+struct TickLog
+{
+    int tick = 0;
+    RobotStep robots[3];
+    std::string cart;
+    bool gateOpen = false;
+    bool hasCore = false;
+    ReplayResult result = ReplayResult::Running;
+};
+
+std::string resultText(ReplayResult r);
+
 class Simulation
 {
 public:
@@ -28,15 +42,19 @@ public:
     int tick = 0;
     ReplayResult result = ReplayResult::Running;
     std::queue<Plans::Command> queues[3];
+    std::vector<TickLog> history;
 
     void load(const Level& lvl);              // new level, empty queues
     void reset();                             // back to tick 0 on the same level
     void start(const Plans& plans);           // reset and copy plans into the queues
+    ReplayResult stepTick();
     RobotStep moveRobot(Robot r);
     std::string blockReason(Robot r, Cell target);
+    void printTick(std::ostream& out, const TickLog& log);
 
 private:
     std::string applyTile(Robot r);
+    std::string moveCart();
 };
 
 }

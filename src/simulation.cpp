@@ -1,8 +1,18 @@
 #include "simulation.hpp"
 #include <cstdlib>
+#include <iomanip>
 using namespace std;
 
 namespace relay {
+
+string resultText(ReplayResult r)
+{
+    if (r == ReplayResult::Delivered)
+        return "delivered";
+    if (r == ReplayResult::Failed)
+        return "failed";
+    return "running";
+}
 
 void Simulation::load(const Level& lvl)
 {
@@ -21,6 +31,7 @@ void Simulation::reset()
     hasCore = false;
     tick = 0;
     result = ReplayResult::Running;
+    history.clear();
     for (int r = 0; r < 3; r++)
         queues[r] = queue<Plans::Command>();
 }
@@ -115,6 +126,74 @@ RobotStep Simulation::moveRobot(Robot r)
     }
     step.at = pos[r];
     return step;
+}
+
+string Simulation::moveCart()
+{
+    if (cartFrozen)
+        return "frozen at " + cellName(cart);
+    Cell other = cart == level.cartParking ? level.exit : level.cartParking;
+    for (int r = 0; r < 3; r++)
+        if (pos[r] == other)
+            return "stays at " + cellName(cart) + ", " + cellName(other) + " is occupied";
+    cart = other;
+    return "moves to " + cellName(cart);
+}
+
+ReplayResult Simulation::stepTick()
+{
+    if (result != ReplayResult::Running)
+        return result;
+
+    tick++;
+    TickLog log;
+    log.tick = tick;
+    for (int r = 0; r < 3; r++)
+    {
+        log.robots[r] = moveRobot((Robot)r);
+        if (result == ReplayResult::Delivered)
+            break;  // stop right away on a win
+    }
+    if (result != ReplayResult::Delivered)
+    {
+        log.cart = moveCart();
+        if (tick >= tickLimit)
+            result = ReplayResult::Failed;
+    }
+
+    log.gateOpen = gateOpen;
+    log.hasCore = hasCore;
+    log.result = result;
+    history.push_back(log);
+    return result;
+}
+
+void Simulation::printTick(ostream& out, const TickLog& log)
+{
+    out << "Tick " << log.tick << endl;
+    for (int r = 0; r < 3; r++)
+    {
+        const RobotStep& s = log.robots[r];
+        if (s.at.row < 0)
+            continue;  // not processed, the run already ended
+        out << "  " << left << setw(9) << robotName((Robot)r) << " at " << setw(3) << cellName(s.at)
+            << "  tried " << setw(5) << s.tried;
+        if (s.moved)
+            out << "  moved";
+        else if (s.blocked)
+            out << "  blocked: " << cellName(s.target) << " " << s.reason << ", Move kept";
+        else if (s.tried == "Wait")
+            out << "  waited";
+        else
+            out << "  stayed";
+        if (!s.event.empty())
+            out << ", " << s.event;
+        out << endl;
+    }
+    if (!log.cart.empty())
+        out << "  Cart      " << log.cart << endl;
+    out << "  Gate " << (log.gateOpen ? "open" : "closed") << " | Core "
+        << (log.hasCore ? "carried" : "not collected") << " | Result " << resultText(log.result) << endl;
 }
 
 }
