@@ -194,6 +194,105 @@ bool testTick()
     return ok;
 }
 
+// Engineer goes to B2, waits, then returns to A2
+Plans fixedPlan(int engineerWaits)
+{
+    Level level = trainingLevel();
+    Plans plans;
+    string error;
+    addRoute(level, plans, Engineer, {1, 1}, error);
+    for (int i = 0; i < engineerWaits; i++)
+        addWait(plans, Engineer);
+    addRoute(level, plans, Engineer, {1, 0}, error);
+    addRoute(level, plans, Scout, {3, 1}, error);
+    addRoute(level, plans, Runner, {2, 4}, error);
+    return plans;
+}
+
+int firstBlockedTick(const Simulation& sim)
+{
+    for (const TickLog& log : sim.history)
+        for (int r = 0; r < 3; r++)
+            if (log.robots[r].blocked)
+                return log.tick;
+    return -1;
+}
+
+// Task 4
+bool testFixedMission()
+{
+    Simulation sim;
+    sim.load(trainingLevel());
+    bool ok = true;
+
+    cout << "=== Successful plan ===" << endl;
+    Plans plans = fixedPlan(2);
+    for (int r = 0; r < 3; r++)
+        cout << "  " << robotName((Robot)r) << ": " << planText(commandsOf(plans, (Robot)r)) << endl;
+    cout << runTrace(sim, plans);
+    ok &= check("expected: delivered on tick 4", sim.result == ReplayResult::Delivered && sim.tick == 4);
+
+    cout << endl << "=== Broken plan (both Engineer waits removed) ===" << endl;
+    cout << "  Prediction: first block on tick 2, Runner keeps C3 at the front" << endl;
+    plans = fixedPlan(0);
+    cout << "  Engineer: " << planText(plans.engineer) << endl;
+    cout << runTrace(sim, plans);
+    bool frontIsC3 = !sim.queues[Runner].empty() && *sim.queues[Runner].front() == Cell{2, 2};
+    cout << "  Observed: first block on tick " << firstBlockedTick(sim) << ", Runner front "
+         << (sim.queues[Runner].empty() ? "-" : commandText(sim.queues[Runner].front())) << endl;
+    ok &= check("first blocked tick is 2 and C3 stays at the front", firstBlockedTick(sim) == 2 && frontIsC3);
+    ok &= check("broken plan fails after tick 12", sim.result == ReplayResult::Failed);
+
+    cout << endl << "=== Repaired plan (fewest Engineer waits) ===" << endl;
+    int waits = 0;
+    while (true)
+    {
+        runTrace(sim, fixedPlan(waits));
+        cout << "  " << waits << " wait(s): " << resultText(sim.result) << " on tick " << sim.tick << endl;
+        if (sim.result == ReplayResult::Delivered)
+            break;
+        waits++;
+    }
+    plans = fixedPlan(waits);
+    cout << "  Engineer: " << planText(plans.engineer) << endl;
+    cout << runTrace(sim, plans);
+    ok &= check("one Engineer wait is the minimum", waits == 1);
+
+    cout << endl << "=== Additional checks ===" << endl;
+    plans = fixedPlan(2);
+    clearPlan(plans, Scout);
+    runTrace(sim, plans);
+    bool cartBlock = sim.history.size() >= 4 && sim.history[3].robots[Runner].reason == "occupied by cart";
+    cout << "  Clear Scout plan: " << resultText(sim.result) << " on tick " << sim.tick << endl;
+    ok &= check("expected: cart blocks E3 on tick 4, Runner wins on tick 5",
+                cartBlock && sim.result == ReplayResult::Delivered && sim.tick == 5);
+
+    plans = fixedPlan(2);
+    plans.scout.insert(plans.scout.begin(), nullopt);
+    runTrace(sim, plans);
+    cout << "  Delay Scout by one tick: cart " << sim.history[1].cart << ", " << resultText(sim.result)
+         << " on tick " << sim.tick << endl;
+    ok &= check("expected: cart frozen on E3, no delivery before the deadline",
+                sim.cart == Cell{2, 4} && sim.result == ReplayResult::Failed);
+
+    plans = fixedPlan(2);
+    vector<Plans::Command> before = plans.runner;
+    string error;
+    bool added = addRoute(trainingLevel(), plans, Runner, {1, 2}, error);
+    cout << "  Append waypoint C2: " << (added ? "added" : "rejected, " + error) << endl;
+    ok &= check("expected: wall rejected, existing commands intact", !added && plans.runner == before);
+
+    plans = fixedPlan(2);
+    string first = runTrace(sim, plans);
+    sim.reset();
+    string second = runTrace(sim, plans);
+    cout << "  Reset and repeat: " << (first == second ? "same events and outcome" : "different") << endl;
+    ok &= check("expected: both runs identical", first == second);
+
+    cout << (ok ? "All Task 4 checks passed" : "Some Task 4 checks failed") << endl;
+    return ok;
+}
+
 int main(int argc, char** argv)
 {
     string mode = argc > 1 ? argv[1] : "bfs";
@@ -203,6 +302,8 @@ int main(int argc, char** argv)
         return testPlanner() && testQueues() ? 0 : 1;
     if (mode == "trace")
         return testTick() ? 0 : 1;
+    if (mode == "task4")
+        return testFixedMission() ? 0 : 1;
     if (mode == "maze")
     {
         unsigned int seed;
@@ -216,6 +317,6 @@ int main(int argc, char** argv)
         return testMaze(seed) ? 0 : 1;
     }
 
-    cout << "Usage: relay_console bfs | plan | trace | maze [seed]" << endl;
+    cout << "Usage: relay_console bfs | plan | trace | task4 | maze [seed]" << endl;
     return 1;
 }

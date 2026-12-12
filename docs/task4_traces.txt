@@ -1,0 +1,150 @@
+=== Successful plan ===
+  Engineer: B2 -> Wait -> Wait -> A2
+  Scout: B4
+  Runner: B3 -> C3 -> D3 -> E3
+Tick 1
+  Engineer  at B2   tried B2     moved, opens the gate
+  Scout     at B4   tried B4     moved, freezes the cart at E4
+  Runner    at B3   tried B3     moved
+  Cart      frozen at E4
+  Gate open | Core not collected | Result running
+Tick 2
+  Engineer  at B2   tried Wait   waited
+  Scout     at B4   tried -      stayed
+  Runner    at C3   tried C3     moved
+  Cart      frozen at E4
+  Gate open | Core not collected | Result running
+Tick 3
+  Engineer  at B2   tried Wait   waited
+  Scout     at B4   tried -      stayed
+  Runner    at D3   tried D3     moved, collects the core
+  Cart      frozen at E4
+  Gate open | Core carried | Result running
+Tick 4
+  Engineer  at A2   tried A2     moved, closes the gate
+  Scout     at B4   tried -      stayed
+  Runner    at E3   tried E3     moved, delivers the core
+  Gate closed | Core carried | Result delivered
+Result: delivered on tick 4
+  PASS  expected: delivered on tick 4
+
+=== Broken plan (both Engineer waits removed) ===
+  Prediction: first block on tick 2, Runner keeps C3 at the front
+  Engineer: B2 -> A2
+Tick 1
+  Engineer  at B2   tried B2     moved, opens the gate
+  Scout     at B4   tried B4     moved, freezes the cart at E4
+  Runner    at B3   tried B3     moved
+  Cart      frozen at E4
+  Gate open | Core not collected | Result running
+Tick 2
+  Engineer  at A2   tried A2     moved, closes the gate
+  Scout     at B4   tried -      stayed
+  Runner    at B3   tried C3     blocked: C3 closed gate, Move kept
+  Cart      frozen at E4
+  Gate closed | Core not collected | Result running
+Tick 3
+  Engineer  at A2   tried -      stayed
+  Scout     at B4   tried -      stayed
+  Runner    at B3   tried C3     blocked: C3 closed gate, Move kept
+  Cart      frozen at E4
+  Gate closed | Core not collected | Result running
+Tick 4
+  Engineer  at A2   tried -      stayed
+  Scout     at B4   tried -      stayed
+  Runner    at B3   tried C3     blocked: C3 closed gate, Move kept
+  Cart      frozen at E4
+  Gate closed | Core not collected | Result running
+Tick 5
+  Engineer  at A2   tried -      stayed
+  Scout     at B4   tried -      stayed
+  Runner    at B3   tried C3     blocked: C3 closed gate, Move kept
+  Cart      frozen at E4
+  Gate closed | Core not collected | Result running
+Tick 6
+  Engineer  at A2   tried -      stayed
+  Scout     at B4   tried -      stayed
+  Runner    at B3   tried C3     blocked: C3 closed gate, Move kept
+  Cart      frozen at E4
+  Gate closed | Core not collected | Result running
+Tick 7
+  Engineer  at A2   tried -      stayed
+  Scout     at B4   tried -      stayed
+  Runner    at B3   tried C3     blocked: C3 closed gate, Move kept
+  Cart      frozen at E4
+  Gate closed | Core not collected | Result running
+Tick 8
+  Engineer  at A2   tried -      stayed
+  Scout     at B4   tried -      stayed
+  Runner    at B3   tried C3     blocked: C3 closed gate, Move kept
+  Cart      frozen at E4
+  Gate closed | Core not collected | Result running
+Tick 9
+  Engineer  at A2   tried -      stayed
+  Scout     at B4   tried -      stayed
+  Runner    at B3   tried C3     blocked: C3 closed gate, Move kept
+  Cart      frozen at E4
+  Gate closed | Core not collected | Result running
+Tick 10
+  Engineer  at A2   tried -      stayed
+  Scout     at B4   tried -      stayed
+  Runner    at B3   tried C3     blocked: C3 closed gate, Move kept
+  Cart      frozen at E4
+  Gate closed | Core not collected | Result running
+Tick 11
+  Engineer  at A2   tried -      stayed
+  Scout     at B4   tried -      stayed
+  Runner    at B3   tried C3     blocked: C3 closed gate, Move kept
+  Cart      frozen at E4
+  Gate closed | Core not collected | Result running
+Tick 12
+  Engineer  at A2   tried -      stayed
+  Scout     at B4   tried -      stayed
+  Runner    at B3   tried C3     blocked: C3 closed gate, Move kept
+  Cart      frozen at E4
+  Gate closed | Core not collected | Result failed
+Result: failed on tick 12
+  Observed: first block on tick 2, Runner front C3
+  PASS  first blocked tick is 2 and C3 stays at the front
+  PASS  broken plan fails after tick 12
+
+=== Repaired plan (fewest Engineer waits) ===
+  0 wait(s): failed on tick 12
+  1 wait(s): delivered on tick 4
+  Engineer: B2 -> Wait -> A2
+Tick 1
+  Engineer  at B2   tried B2     moved, opens the gate
+  Scout     at B4   tried B4     moved, freezes the cart at E4
+  Runner    at B3   tried B3     moved
+  Cart      frozen at E4
+  Gate open | Core not collected | Result running
+Tick 2
+  Engineer  at B2   tried Wait   waited
+  Scout     at B4   tried -      stayed
+  Runner    at C3   tried C3     moved
+  Cart      frozen at E4
+  Gate open | Core not collected | Result running
+Tick 3
+  Engineer  at A2   tried A2     moved, closes the gate
+  Scout     at B4   tried -      stayed
+  Runner    at D3   tried D3     moved, collects the core
+  Cart      frozen at E4
+  Gate closed | Core carried | Result running
+Tick 4
+  Engineer  at A2   tried -      stayed
+  Scout     at B4   tried -      stayed
+  Runner    at E3   tried E3     moved, delivers the core
+  Gate closed | Core carried | Result delivered
+Result: delivered on tick 4
+  PASS  one Engineer wait is the minimum
+
+=== Additional checks ===
+  Clear Scout plan: delivered on tick 5
+  PASS  expected: cart blocks E3 on tick 4, Runner wins on tick 5
+  Delay Scout by one tick: cart frozen at E3, failed on tick 12
+  PASS  expected: cart frozen on E3, no delivery before the deadline
+  Append waypoint C2: rejected, C2 is a wall
+  PASS  expected: wall rejected, existing commands intact
+  Reset and repeat: same events and outcome
+  PASS  expected: both runs identical
+All Task 4 checks passed
