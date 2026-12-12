@@ -1,10 +1,15 @@
 #include "raylib.h"
-#include <cmath>
+#include "simulation.hpp"
+#include <string>
+using namespace std;
+using namespace relay;
 
-const int gridSize = 5;
-const int tileSize = 72;
-const int boardX = 64;
-const int boardY = 112;
+const int screenW = 1000;
+const int screenH = 700;
+const int boardX = 70;
+const int boardY = 100;
+const int boardMax = 540;  // board area in pixels
+const int panelX = 650;
 const float tickSeconds = 0.5f;
 
 struct Button
@@ -23,83 +28,191 @@ void drawButton(Button b, bool active)
     DrawRectangleRec(b.rect, active ? SKYBLUE : RAYWHITE);
     DrawRectangleLinesEx(b.rect, 2, DARKGRAY);
     int w = MeasureText(b.label, 20);
-    DrawText(b.label, (int)(b.rect.x + (b.rect.width - w) / 2), (int)(b.rect.y + 12), 20, DARKGRAY);
+    DrawText(b.label, (int)(b.rect.x + (b.rect.width - w) / 2), (int)(b.rect.y + 10), 20, DARKGRAY);
+}
+
+int tileSizeFor(const Level& level)
+{
+    int size = boardMax / max(numRows(level), numCols(level));
+    return min(size, 100);
+}
+
+void drawCenteredText(const char* text, int cx, int cy, int fontSize, Color color)
+{
+    int w = MeasureText(text, fontSize);
+    DrawText(text, cx - w / 2, cy - fontSize / 2, fontSize, color);
+}
+
+void drawBoard(const Simulation& sim)
+{
+    const Level& level = sim.level;
+    int tile = tileSizeFor(level);
+
+    // column letters and row numbers
+    for (int c = 0; c < numCols(level); c++)
+        drawCenteredText(TextFormat("%c", 'A' + c), boardX + c * tile + tile / 2, boardY - 18, 20, DARKGRAY);
+    for (int r = 0; r < numRows(level); r++)
+        drawCenteredText(TextFormat("%d", r + 1), boardX - 22, boardY + r * tile + tile / 2, 20, DARKGRAY);
+
+    for (int r = 0; r < numRows(level); r++)
+    {
+        for (int c = 0; c < numCols(level); c++)
+        {
+            Cell cell = {r, c};
+            int x = boardX + c * tile;
+            int y = boardY + r * tile;
+            int cx = x + tile / 2;
+            Tile t = tileAt(level, cell);
+
+            Color color = {235, 232, 220, 255};
+            const char* label = "";
+            if (t == Tile::Wall)
+                color = {70, 70, 80, 255};
+            else if (t == Tile::Plate)
+            {
+                color = sim.gateOpen ? Color{250, 190, 90, 255} : Color{240, 215, 160, 255};
+                label = "Plate";
+            }
+            else if (t == Tile::Gate)
+            {
+                color = sim.gateOpen ? Color{170, 225, 160, 255} : Color{190, 70, 70, 255};
+                label = sim.gateOpen ? "Open" : "Closed";
+            }
+            else if (t == Tile::Switch)
+            {
+                color = sim.cartFrozen ? Color{170, 130, 220, 255} : Color{215, 195, 240, 255};
+                label = "Switch";
+            }
+            else if (t == Tile::Exit)
+            {
+                color = {120, 200, 140, 255};
+                label = "Exit";
+            }
+            else if (t == Tile::Parking)
+            {
+                color = {175, 205, 230, 255};
+                label = "Park";
+            }
+
+            DrawRectangle(x, y, tile, tile, color);
+            DrawRectangleLines(x, y, tile, tile, GRAY);
+            if (t == Tile::Gate && !sim.gateOpen)
+            {
+                for (int i = 1; i < 4; i++)  // bars on a closed gate
+                    DrawRectangle(x + i * tile / 4 - 2, y + 4, 4, tile - 8, {120, 30, 30, 255});
+            }
+            if (label[0] != '\0')
+                drawCenteredText(label, cx, y + tile - 12, 14, DARKGRAY);
+
+            if (t == Tile::Core && !sim.hasCore)
+            {
+                DrawCircle(cx, y + tile / 2, tile * 0.18f, GOLD);
+                DrawCircleLines(cx, y + tile / 2, tile * 0.18f, ORANGE);
+                drawCenteredText("Core", cx, y + tile - 12, 14, DARKGRAY);
+            }
+        }
+    }
+
+    // cart
+    int cartX = boardX + sim.cart.col * tile;
+    int cartY = boardY + sim.cart.row * tile;
+    Rectangle cartRect = {(float)cartX + tile * 0.15f, (float)cartY + tile * 0.25f, tile * 0.7f, tile * 0.4f};
+    DrawRectangleRounded(cartRect, 0.3f, 6, sim.cartFrozen ? Color{110, 110, 160, 255} : BROWN);
+    drawCenteredText("Cart", cartX + tile / 2, cartY + (int)(tile * 0.45f), 16, RAYWHITE);
+    drawCenteredText(sim.cartFrozen ? "frozen" : "moving", cartX + tile / 2, cartY + tile - 12, 14, DARKGRAY);
+
+    // robots
+    Color colors[3] = {ORANGE, PURPLE, BLUE};
+    const char* letters[3] = {"E", "S", "R"};
+    for (int r = 0; r < 3; r++)
+    {
+        int cx = boardX + sim.pos[r].col * tile + tile / 2;
+        int cy = boardY + sim.pos[r].row * tile + tile / 2;
+        float radius = tile * 0.3f;
+        DrawCircle(cx, cy, radius, colors[r]);
+        drawCenteredText(letters[r], cx, cy, 24, RAYWHITE);
+        if (r == Runner && sim.hasCore)
+        {
+            DrawCircleLines(cx, cy, radius + 3, GOLD);  // carrying the core
+            DrawCircle(cx + (int)radius - 4, cy - (int)radius + 4, tile * 0.1f, GOLD);
+        }
+    }
 }
 
 int main()
 {
-    InitWindow(960, 640, "Core Relay Warm-up");
+    InitWindow(screenW, screenH, "Core Relay");
     SetTargetFPS(60);
 
-    int tick = 0;
+    Simulation sim;
+    sim.load(trainingLevel());
+    Plans plans = trainingPlan();
+    string mapName = "Fixed training map";
+    bool started = false;
     bool running = false;
     float timer = 0;
-    int selRow = -1, selCol = -1;  // -1 means nothing selected
 
-    Button stepBtn = {{560, 112, 160, 44}, "Step"};
-    Button runBtn = {{560, 168, 160, 44}, "Run"};
-    Button pauseBtn = {{560, 224, 160, 44}, "Pause"};
+    Button runBtn = {{panelX, 330, 100, 40}, "Run"};
+    Button pauseBtn = {{panelX + 110, 330, 100, 40}, "Pause"};
+    Button stepBtn = {{panelX + 220, 330, 100, 40}, "Step"};
 
     while (!WindowShouldClose())
     {
         // input
-        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+        if (clicked(runBtn) && sim.result == ReplayResult::Running)
         {
-            Vector2 mouse = GetMousePosition();
-            float x = mouse.x - boardX;
-            float y = mouse.y - boardY;
-            if (x >= 0 && y >= 0 && x < gridSize * tileSize && y < gridSize * tileSize)
-            {
-                selCol = (int)floor(x / tileSize);
-                selRow = (int)floor(y / tileSize);
-            }
+            if (!started)
+                sim.start(plans);
+            started = running = true;
         }
-        if (clicked(runBtn))
-            running = true;
         if (clicked(pauseBtn))
             running = false;
-        if (clicked(stepBtn) && !running)
-            tick++;
+        if (clicked(stepBtn) && !running && sim.result == ReplayResult::Running)
+        {
+            if (!started)
+                sim.start(plans);
+            started = true;
+            sim.stepTick();
+        }
 
         // update
         if (running)
         {
             timer += GetFrameTime();
-            while (timer >= tickSeconds)
+            while (timer >= tickSeconds && sim.result == ReplayResult::Running)
             {
-                tick++;
+                sim.stepTick();
                 timer -= tickSeconds;
             }
+            if (sim.result != ReplayResult::Running)
+                running = false;
         }
 
         // draw
         BeginDrawing();
         ClearBackground(RAYWHITE);
-        DrawText("Core Relay warm-up", 64, 32, 28, DARKGRAY);
-        DrawText(TextFormat("Tick %d", tick), 64, 72, 24, MAROON);
+        DrawText("Core Relay", boardX, 30, 32, DARKGRAY);
+        drawBoard(sim);
 
-        for (int r = 0; r < gridSize; r++)
-        {
-            for (int c = 0; c < gridSize; c++)
-            {
-                int x = boardX + c * tileSize;
-                int y = boardY + r * tileSize;
-                Color color = (r + c) % 2 ? LIGHTGRAY : BEIGE;
-                if (r == selRow && c == selCol)
-                    color = GOLD;
-                DrawRectangle(x, y, tileSize, tileSize, color);
-                DrawRectangleLines(x, y, tileSize, tileSize, GRAY);
-            }
-        }
+        DrawText(mapName.c_str(), panelX, 40, 20, DARKGRAY);
+        DrawText(TextFormat("Tick %d / %d", sim.tick, tickLimit), panelX, 90, 28, MAROON);
+        DrawText(TextFormat("Gate: %s", sim.gateOpen ? "open" : "closed"), panelX, 140, 20, DARKGRAY);
+        DrawText(TextFormat("Cart: %s at %s", sim.cartFrozen ? "frozen" : "moving", cellName(sim.cart).c_str()),
+                 panelX, 170, 20, DARKGRAY);
+        DrawText(TextFormat("Core: %s", sim.hasCore ? "carried by Runner" : "not collected"), panelX, 200, 20, DARKGRAY);
 
-        drawButton(stepBtn, false);
+        Color resultColor = DARKGRAY;
+        if (sim.result == ReplayResult::Delivered)
+            resultColor = DARKGREEN;
+        if (sim.result == ReplayResult::Failed)
+            resultColor = RED;
+        DrawText(TextFormat("Result: %s", resultText(sim.result).c_str()), panelX, 230, 20, resultColor);
+        DrawText(running ? "Running" : "Paused", panelX, 290, 20, running ? DARKGREEN : GRAY);
+
         drawButton(runBtn, running);
-        drawButton(pauseBtn, !running);
-        DrawText(running ? "Running" : "Paused", 560, 296, 20, running ? DARKGREEN : MAROON);
-        if (selRow >= 0)
-            DrawText(TextFormat("Selected row %d, col %d", selRow, selCol), 560, 328, 20, DARKGRAY);
-        else
-            DrawText("No tile selected", 560, 328, 20, DARKGRAY);
+        drawButton(pauseBtn, started && !running);
+        drawButton(stepBtn, false);
+
 
         EndDrawing();
     }
