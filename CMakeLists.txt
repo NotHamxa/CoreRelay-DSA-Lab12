@@ -8,6 +8,8 @@ add_library(relay_support STATIC
     src/relay_support.cpp
     src/board.cpp
     src/maze.cpp
+    src/plan.cpp
+    src/simulation.cpp
 )
 target_include_directories(relay_support PUBLIC include)
 target_compile_features(relay_support PUBLIC cxx_std_17)

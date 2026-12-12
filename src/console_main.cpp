@@ -1,5 +1,6 @@
 #include "board.hpp"
 #include "maze.hpp"
+#include "simulation.hpp"
 #include <iostream>
 #include <string>
 #include <vector>
@@ -75,11 +76,90 @@ bool testMaze(unsigned int seed)
     return ok;
 }
 
+string planText(const vector<Plans::Command>& list)
+{
+    if (list.empty())
+        return "(empty)";
+    string text;
+    for (int i = 0; i < (int)list.size(); i++)
+    {
+        if (i > 0)
+            text += " -> ";
+        text += commandText(list[i]);
+    }
+    return text;
+}
+
+// Task 2
+bool testPlanner()
+{
+    Level level = trainingLevel();
+    Plans plans;
+    string error;
+    bool ok = true;
+    cout << "Task 2 - editable plans" << endl;
+
+    addRoute(level, plans, Engineer, {1, 1}, error);
+    addWait(plans, Engineer);
+    addWait(plans, Engineer);
+    addRoute(level, plans, Engineer, {1, 0}, error);
+    addRoute(level, plans, Scout, {3, 1}, error);
+    addRoute(level, plans, Runner, {2, 4}, error);
+    for (int r = 0; r < 3; r++)
+        cout << "  " << robotName((Robot)r) << ": " << planText(commandsOf(plans, (Robot)r)) << endl;
+
+    Plans expected = trainingPlan();
+    ok &= check("plans match the reference training plan",
+                plans.engineer == expected.engineer && plans.scout == expected.scout && plans.runner == expected.runner);
+
+    vector<Plans::Command> before = plans.runner;
+    bool added = addRoute(level, plans, Runner, {1, 2}, error);
+    cout << "  Runner -> C2: " << (added ? "added" : "rejected, " + error) << endl;
+    ok &= check("wall waypoint C2 rejected and plan unchanged", !added && plans.runner == before);
+
+    addRoute(level, plans, Runner, {2, 4}, error);
+    ok &= check("selecting the current endpoint adds zero moves", plans.runner == before);
+
+    Plans waitOnly;
+    addWait(waitOnly, Scout);
+    ok &= check("a Wait leaves the planned end unchanged", plannedEnd(level, waitOnly, Scout) == level.scout);
+    return ok;
+}
+
+bool testQueues()
+{
+    Simulation sim;
+    sim.load(trainingLevel());
+    Plans plans;
+    plans.engineer = {nullopt};
+    plans.runner = {Cell{2, 1}, Cell{2, 2}};
+    sim.start(plans);
+    bool ok = true;
+    cout << "Task 2 - command queues" << endl;
+
+    RobotStep s = sim.moveRobot(Engineer);
+    ok &= check("Wait: stays and Wait is removed", !s.moved && sim.queues[Engineer].empty());
+
+    s = sim.moveRobot(Scout);
+    ok &= check("Empty queue: stays on the current tile", !s.moved && s.at == sim.level.scout);
+
+    s = sim.moveRobot(Runner);
+    ok &= check("Legal move: moves to B3 and Move is removed", s.moved && s.at == Cell{2, 1} && sim.queues[Runner].size() == 1);
+
+    s = sim.moveRobot(Runner);
+    cout << "  Runner tried " << s.tried << ": " << s.reason << endl;
+    ok &= check("Blocked move: stays and C3 stays at the front",
+                s.blocked && s.at == Cell{2, 1} && *sim.queues[Runner].front() == Cell{2, 2});
+    return ok;
+}
+
 int main(int argc, char** argv)
 {
     string mode = argc > 1 ? argv[1] : "bfs";
     if (mode == "bfs")
         return testRouting() ? 0 : 1;
+    if (mode == "plan")
+        return testPlanner() && testQueues() ? 0 : 1;
     if (mode == "maze")
     {
         unsigned int seed;
@@ -93,6 +173,6 @@ int main(int argc, char** argv)
         return testMaze(seed) ? 0 : 1;
     }
 
-    cout << "Usage: relay_console bfs | maze [seed]" << endl;
+    cout << "Usage: relay_console bfs | plan | maze [seed]" << endl;
     return 1;
 }
