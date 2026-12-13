@@ -1,16 +1,20 @@
 #include "raylib.h"
 #include "generator.hpp"
+#include <cmath>
 #include <string>
+#include <vector>
 using namespace std;
 using namespace relay;
 
-const int screenW = 1000;
-const int screenH = 700;
+const int screenW = 1100;
+const int screenH = 720;
 const int boardX = 70;
 const int boardY = 100;
 const int boardMax = 540;  // board area in pixels
 const int panelX = 650;
 const float tickSeconds = 0.5f;
+
+enum Mode { Planning, Running, Paused };
 
 struct Button
 {
@@ -27,8 +31,8 @@ void drawButton(Button b, bool active)
 {
     DrawRectangleRec(b.rect, active ? SKYBLUE : RAYWHITE);
     DrawRectangleLinesEx(b.rect, 2, DARKGRAY);
-    int w = MeasureText(b.label, 20);
-    DrawText(b.label, (int)(b.rect.x + (b.rect.width - w) / 2), (int)(b.rect.y + 10), 20, DARKGRAY);
+    int w = MeasureText(b.label, 18);
+    DrawText(b.label, (int)(b.rect.x + (b.rect.width - w) / 2), (int)(b.rect.y + 11), 18, DARKGRAY);
 }
 
 int tileSizeFor(const Level& level)
@@ -43,7 +47,55 @@ void drawCenteredText(const char* text, int cx, int cy, int fontSize, Color colo
     DrawText(text, cx - w / 2, cy - fontSize / 2, fontSize, color);
 }
 
-void drawBoard(const Simulation& sim)
+// mouse position -> board cell, false if outside the board
+bool cellAt(const Level& level, Vector2 mouse, Cell& cell)
+{
+    int tile = tileSizeFor(level);
+    float x = mouse.x - boardX;
+    float y = mouse.y - boardY;
+    if (x < 0 || y < 0 || x >= numCols(level) * tile || y >= numRows(level) * tile)
+        return false;
+    cell.col = (int)floor(x / tile);
+    cell.row = (int)floor(y / tile);
+    return true;
+}
+
+Vector2 cellCenter(Cell c, int tile)
+{
+    return {(float)(boardX + c.col * tile + tile / 2), (float)(boardY + c.row * tile + tile / 2)};
+}
+
+// "occupied by cart" -> "cart"
+string causeText(const string& reason)
+{
+    string prefix = "occupied by ";
+    if (reason.rfind(prefix, 0) == 0)
+        return reason.substr(prefix.size());
+    return reason;
+}
+
+string planLine(const vector<Plans::Command>& list)
+{
+    if (list.empty())
+        return "(empty)";
+    string text;
+    for (int i = 0; i < (int)list.size(); i++)
+    {
+        if (i == 10)
+        {
+            text += " ...";
+            break;
+        }
+        if (i > 0)
+            text += " ";
+        text += commandText(list[i]);
+    }
+    return text;
+}
+
+const Color robotColors[3] = {ORANGE, PURPLE, BLUE};
+
+void drawBoard(const Simulation& sim, const Plans& plans, int selected)
 {
     const Level& level = sim.level;
     int tile = tileSizeFor(level);
@@ -113,6 +165,22 @@ void drawBoard(const Simulation& sim)
         }
     }
 
+    // planned routes, shifted a little so they don't overlap
+    for (int r = 0; r < 3; r++)
+    {
+        float shift = (r - 1) * 5.0f;
+        Vector2 prev = cellCenter(robotStart(level, (Robot)r), tile);
+        for (const Plans::Command& cmd : commandsOf(plans, (Robot)r))
+        {
+            if (!cmd)
+                continue;
+            Vector2 next = cellCenter(*cmd, tile);
+            DrawLineEx({prev.x + shift, prev.y + shift}, {next.x + shift, next.y + shift}, 3, Fade(robotColors[r], 0.7f));
+            DrawCircleV({next.x + shift, next.y + shift}, 5, robotColors[r]);
+            prev = next;
+        }
+    }
+
     // cart
     int cartX = boardX + sim.cart.col * tile;
     int cartY = boardY + sim.cart.row * tile;
@@ -122,21 +190,82 @@ void drawBoard(const Simulation& sim)
     drawCenteredText(sim.cartFrozen ? "frozen" : "moving", cartX + tile / 2, cartY + tile - 12, 14, DARKGRAY);
 
     // robots
-    Color colors[3] = {ORANGE, PURPLE, BLUE};
     const char* letters[3] = {"E", "S", "R"};
     for (int r = 0; r < 3; r++)
     {
-        int cx = boardX + sim.pos[r].col * tile + tile / 2;
-        int cy = boardY + sim.pos[r].row * tile + tile / 2;
+        Vector2 c = cellCenter(sim.pos[r], tile);
         float radius = tile * 0.3f;
-        DrawCircle(cx, cy, radius, colors[r]);
-        drawCenteredText(letters[r], cx, cy, 24, RAYWHITE);
+        if (r == selected)
+        {
+            DrawCircleV(c, radius + 7, YELLOW);
+            DrawCircleLines((int)c.x, (int)c.y, radius + 7, BLACK);
+        }
+        DrawCircleV(c, radius, robotColors[r]);
+        drawCenteredText(letters[r], (int)c.x, (int)c.y, 24, RAYWHITE);
         if (r == Runner && sim.hasCore)
         {
-            DrawCircleLines(cx, cy, radius + 3, GOLD);  // carrying the core
-            DrawCircle(cx + (int)radius - 4, cy - (int)radius + 4, tile * 0.1f, GOLD);
+            DrawCircleLines((int)c.x, (int)c.y, radius + 3, GOLD);  // carrying the core
+            DrawCircleV({c.x + radius - 4, c.y - radius + 4}, tile * 0.1f, GOLD);
         }
     }
+
+    // blocked destinations from the last tick
+    if (!sim.history.empty())
+    {
+        const TickLog& last = sim.history.back();
+        for (int r = 0; r < 3; r++)
+        {
+            if (!last.robots[r].blocked)
+                continue;
+            Cell t = last.robots[r].target;
+            Rectangle rect = {(float)(boardX + t.col * tile), (float)(boardY + t.row * tile), (float)tile, (float)tile};
+            DrawRectangleLinesEx(rect, 4, RED);
+            drawCenteredText("BLOCKED", (int)(rect.x + tile / 2), (int)rect.y + 12, 14, RED);
+        }
+    }
+}
+
+// one tick, then add its events to the list
+void stepOnce(Simulation& sim, vector<string>& events)
+{
+    sim.stepTick();
+    const TickLog& log = sim.history.back();
+    for (int r = 0; r < 3; r++)
+    {
+        const RobotStep& s = log.robots[r];
+        string who = string("Tick ") + to_string(log.tick) + ": " + robotName((Robot)r);
+        if (s.blocked)
+            events.push_back(who + " blocked at " + cellName(s.target) + " (" + causeText(s.reason) + ")");
+        if (!s.event.empty())
+            events.push_back(who + " " + s.event);
+    }
+    if (log.result == ReplayResult::Failed)
+        events.push_back("Tick " + to_string(log.tick) + ": out of time, mission failed");
+    while (events.size() > 7)
+        events.erase(events.begin());
+}
+
+// manual style line for the latest blocked move
+string blockedLine(const Simulation& sim)
+{
+    if (sim.history.empty())
+        return "";
+    const TickLog& last = sim.history.back();
+    for (int r = 0; r < 3; r++)
+    {
+        const RobotStep& s = last.robots[r];
+        if (s.blocked)
+            return "Tick " + to_string(last.tick) + "   |   " + robotName((Robot)r) + " at " + cellName(s.at) +
+                   "   |   " + cellName(s.target) + " blocked by " + causeText(s.reason) + "   |   Move retained";
+    }
+    return "";
+}
+
+Plans brokenPlan()
+{
+    Plans plans = trainingPlan();
+    plans.engineer = {Cell{1, 1}, Cell{1, 0}};  // no waits
+    return plans;
 }
 
 int main()
@@ -146,27 +275,38 @@ int main()
 
     Simulation sim;
     sim.load(trainingLevel());
-    Plans plans = trainingPlan();
+    Plans plans;                       // editable plans
+    Plans samplePlan = trainingPlan(); // reference plan for the fixed map, replay plan for a generated one
+    bool fixedMap = true;
     string mapName = "Fixed training map";
-    string message = "";
-    bool started = false;
-    bool running = false;
+    string message = "Click a robot, then click where it should go";
+    vector<string> events;
+    Mode mode = Planning;
     float timer = 0;
+    int selected = -1;
     string seedText = "2026";
     bool seedFocus = false;
 
-    Button runBtn = {{panelX, 330, 100, 40}, "Run"};
-    Button pauseBtn = {{panelX + 110, 330, 100, 40}, "Pause"};
-    Button stepBtn = {{panelX + 220, 330, 100, 40}, "Step"};
-    Button fixedBtn = {{panelX, 450, 320, 40}, "Load fixed map"};
-    Rectangle seedBox = {panelX, 530, 150, 40};
-    Button generateBtn = {{panelX + 160, 530, 160, 40}, "Generate"};
+    Button runBtn = {{panelX, 320, 100, 40}, "Run"};
+    Button pauseBtn = {{panelX + 110, 320, 100, 40}, "Pause"};
+    Button stepBtn = {{panelX + 220, 320, 100, 40}, "Step"};
+    Button resetBtn = {{panelX + 330, 320, 100, 40}, "Reset"};
+    Button waitBtn = {{panelX, 370, 100, 40}, "Wait"};
+    Button clearBtn = {{panelX + 110, 370, 100, 40}, "Clear plan"};
+    Button sampleBtn = {{panelX + 220, 370, 100, 40}, "Sample"};
+    Button brokenBtn = {{panelX + 330, 370, 100, 40}, "Broken"};
+    Button fixedBtn = {{panelX, 420, 160, 40}, "Load fixed map"};
+    Rectangle seedBox = {panelX + 170, 420, 120, 40};
+    Button generateBtn = {{panelX + 300, 420, 130, 40}, "Generate"};
 
     while (!WindowShouldClose())
     {
-        // input
-        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
-            seedFocus = CheckCollisionPointRec(GetMousePosition(), seedBox);
+        Vector2 mouse = GetMousePosition();
+        bool leftClick = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+
+        // seed box
+        if (leftClick)
+            seedFocus = CheckCollisionPointRec(mouse, seedBox);
         if (seedFocus)
         {
             int ch = GetCharPressed();
@@ -180,13 +320,18 @@ int main()
                 seedText.pop_back();
         }
 
+        // switching levels clears the old plans
         if (clicked(fixedBtn))
         {
             sim.load(trainingLevel());
-            plans = trainingPlan();
+            plans = Plans();
+            samplePlan = trainingPlan();
+            fixedMap = true;
             mapName = "Fixed training map";
             message = "Loaded the fixed map";
-            started = running = false;
+            events.clear();
+            mode = Planning;
+            selected = -1;
             timer = 0;
         }
         if (clicked(generateBtn))
@@ -196,83 +341,208 @@ int main()
             if (m.ok)
             {
                 sim.load(m.level);
-                plans = m.plans;
+                samplePlan = m.plans;
+                fixedMap = false;
                 mapName = "Seed " + to_string(seed) + ", attempt " + to_string(m.attempt);
-                message = "Generated a winning board";
+                message = "Generated board, Sample loads the winning replay";
             }
             else
             {
                 sim.load(trainingLevel());
-                plans = trainingPlan();
+                samplePlan = trainingPlan();
+                fixedMap = true;
                 mapName = "Fixed training map";
                 message = "Generation failed, fixed map loaded";
             }
-            started = running = false;
+            plans = Plans();
+            events.clear();
+            mode = Planning;
+            selected = -1;
             timer = 0;
         }
 
+        // planning with the mouse
+        Cell cell;
+        if (leftClick && cellAt(sim.level, mouse, cell))
+        {
+            if (mode != Planning)
+            {
+                message = "Press Reset to edit the plan";
+            }
+            else
+            {
+                int robotHere = -1;
+                for (int r = 0; r < 3; r++)
+                    if (sim.pos[r] == cell)
+                        robotHere = r;
+
+                if (robotHere != -1 && robotHere != selected)
+                {
+                    selected = robotHere;
+                    message = string(robotName((Robot)selected)) + " selected";
+                }
+                else if (selected != -1)
+                {
+                    string error;
+                    if (addRoute(sim.level, plans, (Robot)selected, cell, error))
+                        message = string(robotName((Robot)selected)) + " route to " + cellName(cell) + " added";
+                    else
+                        message = error + ", plan unchanged";
+                }
+                else
+                {
+                    message = "Select a robot first";
+                }
+            }
+        }
+
+        // plan buttons, only while planning
+        bool editClicked = clicked(waitBtn) || clicked(clearBtn) || clicked(sampleBtn) || clicked(brokenBtn);
+        if (editClicked && mode != Planning)
+            message = "Press Reset to edit the plan";
+        else if (editClicked)
+        {
+            if (clicked(waitBtn) || clicked(clearBtn))
+            {
+                if (selected == -1)
+                    message = "Select a robot first";
+                else if (clicked(waitBtn))
+                {
+                    addWait(plans, (Robot)selected);
+                    message = string(robotName((Robot)selected)) + " waits one tick";
+                }
+                else
+                {
+                    clearPlan(plans, (Robot)selected);
+                    message = string(robotName((Robot)selected)) + " plan cleared";
+                }
+            }
+            if (clicked(sampleBtn))
+            {
+                plans = samplePlan;
+                message = fixedMap ? "Reference plan loaded" : "Winning replay loaded";
+            }
+            if (clicked(brokenBtn))
+            {
+                if (fixedMap)
+                {
+                    plans = brokenPlan();
+                    message = "Broken plan loaded (Engineer has no waits)";
+                }
+                else
+                    message = "Broken plan is only for the fixed map";
+            }
+        }
+
+        // playback
         if (clicked(runBtn) && sim.result == ReplayResult::Running)
         {
-            if (!started)
-                sim.start(plans);
-            started = running = true;
+            if (mode == Planning)
+                sim.start(plans);  // copy plans into the queues
+            mode = Running;
         }
-        if (clicked(pauseBtn))
-            running = false;
-        if (clicked(stepBtn) && !running && sim.result == ReplayResult::Running)
+        if (clicked(pauseBtn) && mode == Running)
+            mode = Paused;
+        if (clicked(stepBtn) && mode != Running && sim.result == ReplayResult::Running)
         {
-            if (!started)
+            if (mode == Planning)
                 sim.start(plans);
-            started = true;
-            sim.stepTick();
+            mode = Paused;
+            stepOnce(sim, events);
+        }
+        if (clicked(resetBtn))
+        {
+            sim.reset();
+            mode = Planning;
+            timer = 0;
+            events.clear();
+            message = "Reset, plans kept";
         }
 
         // update
-        if (running)
+        if (mode == Running)
         {
             timer += GetFrameTime();
             while (timer >= tickSeconds && sim.result == ReplayResult::Running)
             {
-                sim.stepTick();
+                stepOnce(sim, events);
                 timer -= tickSeconds;
             }
             if (sim.result != ReplayResult::Running)
-                running = false;
+            {
+                mode = Paused;  // stop on victory or timeout
+                timer = 0;
+            }
         }
 
         // draw
         BeginDrawing();
         ClearBackground(RAYWHITE);
         DrawText("Core Relay", boardX, 30, 32, DARKGRAY);
-        drawBoard(sim);
+        drawBoard(sim, plans, mode == Planning ? selected : -1);
 
-        DrawText(mapName.c_str(), panelX, 40, 20, DARKGRAY);
-        DrawText(TextFormat("Tick %d / %d", sim.tick, tickLimit), panelX, 90, 28, MAROON);
-        DrawText(TextFormat("Gate: %s", sim.gateOpen ? "open" : "closed"), panelX, 140, 20, DARKGRAY);
+        string blocked = blockedLine(sim);
+        if (!blocked.empty())
+            DrawText(blocked.c_str(), boardX, 665, 20, RED);
+
+        DrawText(mapName.c_str(), panelX, 30, 20, DARKGRAY);
+        DrawText(TextFormat("Tick %d / %d", sim.tick, tickLimit), panelX, 60, 28, MAROON);
+        const char* modeText = mode == Planning ? "Planning" : (mode == Running ? "Running" : "Paused");
+        DrawText(modeText, panelX + 250, 66, 20, mode == Running ? DARKGREEN : GRAY);
+
+        DrawText(TextFormat("Gate: %s", sim.gateOpen ? "open" : "closed"), panelX, 105, 18, DARKGRAY);
         DrawText(TextFormat("Cart: %s at %s", sim.cartFrozen ? "frozen" : "moving", cellName(sim.cart).c_str()),
-                 panelX, 170, 20, DARKGRAY);
-        DrawText(TextFormat("Core: %s", sim.hasCore ? "carried by Runner" : "not collected"), panelX, 200, 20, DARKGRAY);
-
+                 panelX + 200, 105, 18, DARKGRAY);
+        DrawText(TextFormat("Core: %s", sim.hasCore ? "carried by Runner" : "not collected"), panelX, 130, 18, DARKGRAY);
         Color resultColor = DARKGRAY;
+        string outcome = "in progress";
         if (sim.result == ReplayResult::Delivered)
+        {
             resultColor = DARKGREEN;
+            outcome = "core delivered on tick " + to_string(sim.tick);
+        }
         if (sim.result == ReplayResult::Failed)
+        {
             resultColor = RED;
-        DrawText(TextFormat("Result: %s", resultText(sim.result).c_str()), panelX, 230, 20, resultColor);
-        DrawText(running ? "Running" : "Paused", panelX, 290, 20, running ? DARKGREEN : GRAY);
+            outcome = "failed, out of time";
+        }
+        DrawText(TextFormat("Outcome: %s", outcome.c_str()), panelX, 155, 18, resultColor);
 
-        drawButton(runBtn, running);
-        drawButton(pauseBtn, started && !running);
+        // one command row per robot, next command once the run started
+        DrawText("Orders", panelX, 190, 20, GRAY);
+        for (int r = 0; r < 3; r++)
+        {
+            int y = 215 + r * 30;
+            DrawCircle(panelX + 8, y + 8, 8, robotColors[r]);
+            if (r == selected && mode == Planning)
+                DrawCircleLines(panelX + 8, y + 8, 11, BLACK);
+            DrawText(planLine(commandsOf(plans, (Robot)r)).c_str(), panelX + 24, y, 16, DARKGRAY);
+            if (mode != Planning)
+            {
+                string next = sim.queues[r].empty() ? "-" : commandText(sim.queues[r].front());
+                DrawText(TextFormat("next: %s", next.c_str()), panelX + 350, y, 16, DARKBLUE);
+            }
+        }
+
+        drawButton(runBtn, mode == Running);
+        drawButton(pauseBtn, mode == Paused);
         drawButton(stepBtn, false);
-
-        DrawText("Maps", panelX, 420, 20, GRAY);
+        drawButton(resetBtn, false);
+        drawButton(waitBtn, false);
+        drawButton(clearBtn, false);
+        drawButton(sampleBtn, false);
+        drawButton(brokenBtn, false);
         drawButton(fixedBtn, false);
-        DrawText("Seed", panelX, 505, 20, GRAY);
         DrawRectangleRec(seedBox, WHITE);
         DrawRectangleLinesEx(seedBox, 2, seedFocus ? BLUE : DARKGRAY);
-        DrawText(seedText.c_str(), panelX + 10, 540, 20, DARKGRAY);
+        DrawText(seedText.c_str(), (int)seedBox.x + 10, (int)seedBox.y + 11, 18, DARKGRAY);
         drawButton(generateBtn, false);
-        DrawText(message.c_str(), panelX, 590, 20, DARKBLUE);
+
+        DrawText(message.c_str(), panelX, 475, 18, DARKBLUE);
+
+        DrawText("Recent events", panelX, 510, 20, GRAY);
+        for (int i = 0; i < (int)events.size(); i++)
+            DrawText(events[i].c_str(), panelX, 538 + i * 22, 16, DARKGRAY);
 
         EndDrawing();
     }
